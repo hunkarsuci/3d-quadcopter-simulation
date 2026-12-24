@@ -69,15 +69,32 @@ class QuadcopterSimulator:
         Runs the simulation loop.
         - total_time: total simulation duration (seconds)
         - dt: physics integration time step (seconds)
-        - control_frequency: controller update rate (Hz)
+        - control_frequency: controller update rate (Hz), with a period that
+          is an integer multiple of dt. Duration must also be a multiple of dt.
+        History timestamps represent the state after each integration step;
+        other entries represent the command applied over that step.
         """
-        n_steps = int(total_time / dt)
-        control_steps_interval = int(1.0 / (control_frequency * dt))
+        if not all(
+            np.isfinite(v) and v > 0 for v in (total_time, dt, control_frequency)
+        ):
+            raise ValueError(
+                "duration, dt and control frequency must be finite and positive"
+            )
+        steps_per_control = 1.0 / (control_frequency * dt)
+        control_steps_interval = round(steps_per_control)
+        if control_steps_interval < 1 or not np.isclose(
+            steps_per_control, control_steps_interval, rtol=0, atol=1e-9
+        ):
+            raise ValueError("control period must be an integer multiple of dt")
+        n_steps = round(total_time / dt)
+        if n_steps < 1 or not np.isclose(n_steps * dt, total_time, rtol=0, atol=1e-9):
+            raise ValueError("duration must be an integer multiple of dt")
 
         # Reset states
         self.quad.state = np.zeros(12)
         # Quadcopter starts at [0, 0, 0]
         self.controller.reset_integrators()
+        self.current_wp_idx = 0
 
         # Clear logs
         for key in self.history:
@@ -107,7 +124,7 @@ class QuadcopterSimulator:
             self.quad.step(motor_forces, dt)
 
             # 4. Log telemetry history
-            self.history["time"].append(current_time)
+            self.history["time"].append((step + 1) * dt)
             self.history["state"].append(self.quad.state.copy())
             self.history["target_pos"].append(target_pos.copy())
             self.history["target_yaw"].append(target_yaw)
@@ -116,7 +133,7 @@ class QuadcopterSimulator:
                 control_log.copy() if "control_log" in locals() else {}
             )
 
-            current_time += dt
+            current_time = (step + 1) * dt
 
         print("Simulation complete! Processing logs...")
 
