@@ -77,6 +77,23 @@ class TestDroneSimulationSmoke(unittest.TestCase):
         self.assertTrue(quad.state[2] < 10.0)
         self.assertAlmostEqual(quad.state[5], -0.981, delta=0.05)
 
+    def test_control_frequency_and_repeated_runs(self):
+        from unittest.mock import patch
+
+        quad = Quadcopter(mass=1.5, g=9.81)
+        controller = CascadedFlightController(quad.mass, quad.g, quad.L, quad.c_tf)
+        sim = QuadcopterSimulator(quad, controller)
+        sim.set_waypoints([(0.04, [0, 0, 1], 0), (0.06, [0, 0, 2], 0)])
+        with patch.object(controller, "control", wraps=controller.control) as spy:
+            first = sim.run(0.1, 0.002, 250)["target_pos"].copy()
+            self.assertEqual(spy.call_count, 25)
+        second = sim.run(0.1, 0.002, 250)
+        np.testing.assert_array_equal(first, second["target_pos"])
+        np.testing.assert_allclose(second["time"], np.arange(1, 51) * 0.002)
+        for rate in (200, 600, 0, float("nan")):
+            with self.assertRaises(ValueError):
+                sim.run(0.1, 0.002, rate)
+
 
 if __name__ == "__main__":
     unittest.main()
